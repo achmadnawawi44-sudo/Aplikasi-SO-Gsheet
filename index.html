@@ -27,6 +27,14 @@
     <div class="bg-white p-6 rounded-xl shadow-lg w-full max-w-sm mb-4">
       <h1 class="text-xl font-bold text-center text-blue-900 mb-6">Aplikasi Stok Opname</h1>
 
+      <div class="mb-4">
+        <label for="tokoSelect" class="block text-sm font-bold text-gray-700 mb-1">PILIH TOKO</label>
+        <select id="tokoSelect" class="w-full border border-gray-300 rounded-md p-2 bg-white">
+          <option value="">Memuat daftar toko...</option>
+        </select>
+        <p class="text-[11px] text-gray-500 mt-1">Data harga dan stok sistem mengikuti toko yang dipilih.</p>
+      </div>
+
       <div id="cameraPanel" class="hidden mb-4 rounded-lg border-2 border-blue-500 p-2 bg-gray-50">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm font-bold text-blue-900">Kamera Barcode</span>
@@ -214,7 +222,7 @@
     let dataSementara = JSON.parse(localStorage.getItem('so_data_hp')) || [];
     let isModeBarangBaru = false;
 
-    document.addEventListener('DOMContentLoaded', () => { updateTabelSementara(); });
+    document.addEventListener('DOMContentLoaded', async () => { updateTabelSementara(); await loadDaftarToko(); });
 
     async function callGAS(payload) {
       try {
@@ -228,6 +236,34 @@
         console.error("Fetch Error:", error);
         alert("Gagal terhubung ke Google.");
         throw error;
+      }
+    }
+
+    function tokoTerpilih() {
+      return document.getElementById('tokoSelect')?.value || '';
+    }
+
+    async function loadDaftarToko() {
+      const select = document.getElementById('tokoSelect');
+      try {
+        const res = await callGAS({ action: 'getStores' });
+        if (!res.success) throw new Error(res.message || 'Gagal memuat daftar toko');
+        const stores = res.data || [];
+        select.innerHTML = '';
+        if (!stores.length) {
+          select.innerHTML = '<option value="">Toko belum ditemukan di Stock&harga kolom D</option>';
+          return;
+        }
+        stores.forEach(toko => {
+          const opt = document.createElement('option');
+          opt.value = toko; opt.textContent = toko; select.appendChild(opt);
+        });
+        const defaultStore = '10002-BT-TNG-Poris';
+        if (stores.includes(defaultStore)) select.value = defaultStore;
+      } catch (err) {
+        console.error(err);
+        select.innerHTML = '<option value="">Gagal memuat toko — refresh halaman</option>';
+        alert('Daftar toko gagal dimuat: ' + err.message);
       }
     }
 
@@ -331,7 +367,7 @@
       if (!inputVal) return;
       document.getElementById('searchResults').classList.add('hidden');
       
-      callGAS({ action: 'getData', input: inputVal, mode: 'search' })
+      callGAS({ action: 'getData', input: inputVal, mode: 'search', toko: tokoTerpilih() })
         .then(res => {
           if (res.success && res.data.isSearch) {
             if (res.data.data.length > 0) showSearchResults(res.data.data);
@@ -341,7 +377,7 @@
     }
 
     function fetchExactBarcode(barcode) {
-      callGAS({ action: 'getData', input: barcode, mode: 'barcode' })
+      callGAS({ action: 'getData', input: barcode, mode: 'barcode', toko: tokoTerpilih() })
         .then(res => {
           if (res.success) {
             if (res.data.namaBarang === '-') alert('Barang tidak ditemukan!');
@@ -383,7 +419,7 @@
       let namaBarang = document.getElementById('namaBarang').value;
       let qtyIseller = document.getElementById('qtySystem').value;
       let qtyFisik = document.getElementById('qtyFisik').value;
-      let harga = window.currentHarga || 0;
+      let harga = Number(window.currentHarga) || 0;
 
       if (isModeBarangBaru) {
         const manBarcode = document.getElementById('manualBarcode').value.trim();
@@ -398,10 +434,11 @@
         qtyIseller = 0;
       }
 
-      if (!barcode || !qtyFisik || namaBarang === '-') return alert('Data belum lengkap!');
+      if (!barcode || qtyFisik === '' || namaBarang === '-') return alert('Data belum lengkap! Isi Qty Fisik (boleh 0 jika stok kosong).');
 
       const selisih = Number(qtyFisik) - Number(qtyIseller);
-      const newData = { barcode, namaBarang, qtyIseller, qtyFisik, selisih, harga: harga, id: Date.now() };
+      const newData = { barcode, namaBarang, qtyIseller, qtyFisik, selisih, harga: harga, toko: tokoTerpilih(), isBarangBaru: isModeBarangBaru, id: Date.now() };
+      if (!newData.toko) return alert('Pilih toko terlebih dahulu.');
 
       dataSementara.push(newData);
       localStorage.setItem('so_data_hp', JSON.stringify(dataSementara));
@@ -421,6 +458,7 @@
             <td class="p-2 border-b text-xs">
               <div class="font-bold">${item.namaBarang}</div>
               <div class="text-gray-500 text-[10px]">${item.barcode}</div>
+              <div class="text-gray-400 text-[9px]">${item.toko || '-'}</div>
             </td>
             <td class="p-2 border-b text-xs font-bold">${item.qtyFisik}</td>
             <td class="p-2 border-b text-xs text-center">
@@ -476,10 +514,10 @@
 
       callGAS({ action: 'saveBulk', data: dataSementara })
         .then(res => {
-          if (res.success) {
+          if (res && res.success && res.data) {
             alert(res.data.message);
             dataSementara = []; localStorage.removeItem('so_data_hp'); updateTabelSementara();
-          } else { alert('Gagal upload: ' + res.message); }
+          } else { alert('Gagal upload: ' + (res?.message || 'Respons server tidak valid. Data di HP tetap disimpan.')); }
         })
         .finally(() => { btn.innerHTML = originalText; btn.disabled = false; });
     }
@@ -512,6 +550,7 @@
                   <td class="p-2 border-b">
                     <div class="font-bold text-gray-800 text-[10px] leading-tight mb-1">${item.namaBarang}</div>
                     <div class="text-gray-500 text-[9px]">${item.barcode}</div>
+                    <div class="text-gray-400 text-[9px]">${item.toko || '-'}</div>
                   </td>
                   <td class="p-1 border-b text-center font-bold text-gray-600 text-[10px]">${item.qtySales}</td>
                   <td class="p-1 border-b text-center font-bold text-gray-600 text-[10px]">${item.qtyIseller}</td>
@@ -538,7 +577,7 @@
 
       callGAS({ action: 'updateLaporan', rowIndex: rowIndex, qtyFisikBaru: newQty })
         .then(res => {
-          if (res.success) {
+          if (res && res.success && res.data) {
             alert(res.data.message);
             loadLaporan();
           } else { alert('Gagal update: ' + res.message); }

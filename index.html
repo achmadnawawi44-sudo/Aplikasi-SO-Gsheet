@@ -8,17 +8,18 @@
   <script src="https://unpkg.com/html5-qrcode"></script>
   <style>
     body { background-color: #f3f4f6; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-    #reader { width: 100%; border-radius: 8px; overflow: hidden; display: none; }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; display: block; }
     .tab-active { background-color: #1e40af; color: white; }
   </style>
 </head>
 <body class="pb-10">
 
   <!-- NAVIGASI TAB -->
-  <div class="flex justify-center mt-4 mb-2 gap-2 px-4 max-w-sm mx-auto">
+  <div class="flex justify-center mt-4 mb-2 gap-2 px-4 max-w-2xl mx-auto">
     <button onclick="switchTab('input')" id="tab-input" class="flex-1 py-2 rounded-md font-bold bg-white text-gray-700 shadow tab-active text-sm">Input SO</button>
     <button onclick="switchTab('laporan')" id="tab-laporan" class="flex-1 py-2 rounded-md font-bold bg-white text-gray-700 shadow text-sm">Laporan SO</button>
-    <button onclick="switchTab('posting')" id="tab-posting" class="flex-1 py-2 rounded-md font-bold bg-white text-gray-700 shadow text-sm">Posting</button>
+    <button onclick="switchTab('posting')" id="tab-posting" class="flex-1 py-2 rounded-md font-bold bg-white text-gray-700 shadow text-xs">Posting</button>
+    <button onclick="switchTab('gudang')" id="tab-gudang" class="flex-1 py-2 rounded-md font-bold bg-white text-gray-700 shadow text-xs">Update Gudang</button>
   </div>
 
   <!-- ================= HALAMAN 1: INPUT SO ================= -->
@@ -26,7 +27,14 @@
     <div class="bg-white p-6 rounded-xl shadow-lg w-full max-w-sm mb-4">
       <h1 class="text-xl font-bold text-center text-blue-900 mb-6">Aplikasi Stok Opname</h1>
 
-      <div id="reader" class="mb-4 border-2 border-blue-500"></div>
+      <div id="cameraPanel" class="hidden mb-4 rounded-lg border-2 border-blue-500 p-2 bg-gray-50">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-bold text-blue-900">Kamera Barcode</span>
+          <button type="button" onclick="stopCamera()" class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-2 rounded">✕ Tutup Kamera</button>
+        </div>
+        <div id="reader"></div>
+        <p class="text-xs text-gray-500 mt-2">Tekan Tutup Kamera jika selesai atau kamera tidak digunakan.</p>
+      </div>
 
       <!-- Tombol Barang Baru (Temuan) -->
       <div class="mb-4 text-right">
@@ -157,9 +165,52 @@
     </div>
   </div>
 
+  <!-- ================= HALAMAN 4: UPDATE STOK GUDANG ================= -->
+  <div id="page-gudang" class="p-4 flex flex-col items-center hidden">
+    <div class="bg-white p-5 rounded-xl shadow-lg w-full max-w-2xl mb-4">
+      <div class="flex justify-between items-center gap-2 mb-4">
+        <div><h2 class="font-bold text-gray-800 text-lg">Update Stok Gudang</h2><p class="text-xs text-gray-500">Scan barang, pilih lokasi, lalu masukkan qty yang diambil.</p></div>
+        <button onclick="loadStokGudang()" class="bg-blue-100 text-blue-700 px-3 py-2 rounded text-xs font-bold">🔄 Refresh</button>
+      </div>
+      <div class="mb-4">
+        <label class="block text-sm font-bold text-gray-700 mb-1">SCAN / CARI BARCODE</label>
+        <div class="flex gap-2">
+          <input type="text" id="gudangBarcode" placeholder="Scan atau ketik barcode..." class="min-w-0 flex-1 border border-gray-300 rounded-md p-2" onkeypress="if(event.key==='Enter') cariStokGudang()">
+          <button onclick="startCamera('gudang')" class="bg-blue-600 text-white font-bold px-4 rounded-md">📷</button>
+          <button onclick="cariStokGudang()" class="bg-slate-700 text-white font-bold px-3 rounded-md">Cari</button>
+        </div>
+      </div>
+      <div id="gudangInfo" class="hidden rounded-lg bg-blue-50 border border-blue-200 p-3 mb-4">
+        <div class="font-bold text-blue-900" id="gudangNamaBarang">-</div>
+        <div class="text-xs text-blue-700" id="gudangBarcodeLabel"></div>
+        <div class="mt-3"><label class="block text-xs font-bold text-gray-700 mb-1">LOKASI BARANG</label><select id="gudangLokasi" class="w-full border border-gray-300 rounded-md p-2 bg-white" onchange="pilihLokasiGudang()"></select></div>
+        <div class="grid grid-cols-2 gap-3 mt-3">
+          <div><label class="block text-xs font-bold text-gray-700 mb-1">QTY FISIK TERSEDIA</label><input id="gudangQtyTersedia" readonly class="w-full border border-gray-200 bg-white rounded-md p-2 font-bold text-blue-800"></div>
+          <div><label class="block text-xs font-bold text-gray-700 mb-1">QTY DIAMBIL</label><input id="gudangQtyKeluar" type="number" min="0" step="any" placeholder="Qty keluar" class="w-full border border-gray-300 rounded-md p-2"></div>
+        </div>
+        <button id="btnKeluarGudang" onclick="prosesKeluarGudang()" class="w-full mt-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-md">📦 Simpan Pengeluaran Barang</button>
+        <p class="text-[11px] text-gray-500 mt-2">Qty keluar akan mengurangi Qty Fisik Gudang pada lokasi yang dipilih.</p>
+      </div>
+      <div id="gudangPesan" class="text-sm text-gray-500 mb-3">Cari atau scan barcode untuk melihat stok per lokasi.</div>
+    </div>
+    <div class="bg-white p-4 rounded-xl shadow-lg w-full max-w-2xl">
+      <div class="mb-3"><h3 class="font-bold text-gray-800">Daftar Stok Per Lokasi</h3><p class="text-xs text-gray-500">Barcode yang sama di lokasi berbeda ditampilkan sebagai baris terpisah.</p></div>
+      <div id="loadingGudang" class="hidden text-center text-gray-500 text-sm py-3">Memuat stok gudang...</div>
+      <div class="overflow-x-auto max-h-[520px] overflow-y-auto">
+        <table class="w-full text-xs text-left border-collapse">
+          <thead class="bg-gray-100 sticky top-0"><tr><th class="p-2 border-b">Barcode</th><th class="p-2 border-b">Nama Barang</th><th class="p-2 border-b text-right">Qty Fisik</th><th class="p-2 border-b">Lokasi Barang</th><th class="p-2 border-b text-center">Aksi</th></tr></thead>
+          <tbody id="tabelStokGudang"><tr><td colspan="5" class="text-center p-4 text-gray-500">Memuat data...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <script>
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbzA7sxHelphC-CmxWsD5guPqVMbSDnzPf9ZXVcOMs72Ekz5FVO705d8xgzqIGd0-ZyXpg/exec'; // <--- GANTI URL ANDA
-    let html5QrcodeScanner;
+    let html5QrcodeScanner = null;
+    let cameraStarting = false;
+    let cameraTarget = 'so';
+    let cameraStopPromise = null;
     let dataSementara = JSON.parse(localStorage.getItem('so_data_hp')) || [];
     let isModeBarangBaru = false;
 
@@ -181,29 +232,19 @@
     }
 
     function switchTab(tab) {
-      document.getElementById('page-input').classList.add('hidden');
-      document.getElementById('page-laporan').classList.add('hidden');
-      document.getElementById('page-posting').classList.add('hidden');
-      
-      document.getElementById('tab-input').classList.remove('tab-active');
-      document.getElementById('tab-laporan').classList.remove('tab-active');
-      document.getElementById('tab-posting').classList.remove('tab-active');
-
-      if (tab === 'input') {
-        document.getElementById('page-input').classList.remove('hidden');
-        document.getElementById('tab-input').classList.add('tab-active');
-      } else if (tab === 'laporan') {
-        document.getElementById('page-laporan').classList.remove('hidden');
-        document.getElementById('tab-laporan').classList.add('tab-active');
-        loadLaporan();
-      } else {
-        document.getElementById('page-posting').classList.remove('hidden');
-        document.getElementById('tab-posting').classList.add('tab-active');
-        loadTotalPosting();
-      }
+      stopCamera();
+      ['input','laporan','posting','gudang'].forEach(name => {
+        document.getElementById('page-' + name).classList.add('hidden');
+        document.getElementById('tab-' + name).classList.remove('tab-active');
+      });
+      document.getElementById('page-' + tab).classList.remove('hidden');
+      document.getElementById('tab-' + tab).classList.add('tab-active');
+      if (tab === 'laporan') loadLaporan();
+      if (tab === 'posting') loadTotalPosting();
+      if (tab === 'gudang') loadStokGudang();
     }
 
-    // --- FUNGSI TAB 1: INPUT SO ---
+        // --- FUNGSI TAB 1: INPUT SO ---
     function aktifkanModeBarangBaru() {
       isModeBarangBaru = true;
       document.getElementById('formBarangBaru').classList.remove('hidden');
@@ -225,36 +266,66 @@
 
     function handleEnter(e) { if (e.key === 'Enter') scanBarcode(); }
 
-    function startCamera() {
+    async function startCamera(target = 'so') {
+      if (cameraStarting) return;
+      cameraTarget = target;
+      const panel = document.getElementById('cameraPanel');
       const readerDiv = document.getElementById('reader');
-      if (readerDiv.style.display === 'block') { stopCamera(); return; }
+      if (html5QrcodeScanner) await stopCamera();
+      cameraStarting = true;
+      panel.classList.remove('hidden');
       readerDiv.style.display = 'block';
-      html5QrcodeScanner = new Html5Qrcode("reader");
-      html5QrcodeScanner.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 250, height: 250 } },
-        (decodedText) => { 
-          stopCamera(); 
-          // Jika sedang di mode barang baru, masukkan hasil scan ke input manual
-          if (isModeBarangBaru) {
-            document.getElementById('manualBarcode').value = decodedText;
-          } else {
-            document.getElementById('barcode').value = decodedText; 
-            fetchExactBarcode(decodedText); 
-          }
-        },
-        (err) => { }
-      ).catch(err => { alert("Kamera gagal diakses."); readerDiv.style.display = 'none'; });
+      try {
+        html5QrcodeScanner = new Html5Qrcode("reader");
+        await html5QrcodeScanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          async decodedText => {
+            const targetAtScan = cameraTarget;
+            await stopCamera();
+            if (targetAtScan === 'gudang') {
+              document.getElementById('gudangBarcode').value = decodedText;
+              cariStokGudang();
+            } else if (isModeBarangBaru) {
+              document.getElementById('manualBarcode').value = decodedText;
+            } else {
+              document.getElementById('barcode').value = decodedText;
+              fetchExactBarcode(decodedText);
+            }
+          },
+          () => {}
+        );
+      } catch (err) {
+        console.error('Kamera gagal:', err);
+        alert("Kamera gagal diakses. Periksa izin kamera dan pastikan halaman menggunakan HTTPS.");
+        await stopCamera();
+      } finally { cameraStarting = false; }
     }
 
-    function stopCamera() {
-      if (html5QrcodeScanner) {
-        html5QrcodeScanner.stop().then(() => {
-          document.getElementById('reader').style.display = 'none';
-          html5QrcodeScanner.clear();
-        }).catch(err => console.log(err));
+    async function stopCamera() {
+      const panel = document.getElementById('cameraPanel');
+      const readerDiv = document.getElementById('reader');
+      panel.classList.add('hidden');
+      if (cameraStopPromise) return cameraStopPromise;
+      if (!html5QrcodeScanner) {
+        readerDiv.style.display = 'none';
+        readerDiv.innerHTML = '';
+        return;
       }
+      const scanner = html5QrcodeScanner;
+      html5QrcodeScanner = null;
+      cameraStopPromise = (async () => {
+        try { if (scanner.isScanning) await scanner.stop(); }
+        catch (err) { console.warn('Stop kamera:', err); }
+        try { scanner.clear(); } catch (err) { console.warn('Clear kamera:', err); }
+        readerDiv.style.display = 'none';
+        readerDiv.innerHTML = '';
+      })();
+      try { await cameraStopPromise; }
+      finally { cameraStopPromise = null; }
     }
 
-    function scanBarcode() {
+        function scanBarcode() {
       if(isModeBarangBaru) return alert("Sedang dalam mode Barang Baru. Isi form manual, atau klik Batal.");
       const inputVal = document.getElementById('barcode').value.trim();
       if (!inputVal) return;
@@ -490,6 +561,117 @@
             document.getElementById('totalItemText').innerText = 'Dari total ' + res.data.count + ' baris data';
           }
         });
+    }
+
+    // --- FUNGSI TAB 4: UPDATE STOK GUDANG ---
+    let dataStokGudangAktif = [];
+
+    async function loadStokGudang() {
+      const loading = document.getElementById('loadingGudang');
+      const tbody = document.getElementById('tabelStokGudang');
+      loading.classList.remove('hidden');
+      try {
+        const res = await callGAS({ action: 'getStokGudang' });
+        if (!res.success) throw new Error(res.message || 'Gagal memuat stok gudang');
+        renderTabelStokGudang(res.data || []);
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="text-center p-4 text-red-600">${escapeHtml(err.message)}</td></tr>`;
+      } finally { loading.classList.add('hidden'); }
+    }
+
+    async function cariStokGudang() {
+      const barcode = document.getElementById('gudangBarcode').value.trim();
+      if (!barcode) return alert('Scan atau masukkan barcode terlebih dahulu.');
+      const pesan = document.getElementById('gudangPesan');
+      pesan.textContent = 'Mencari barang...';
+      document.getElementById('gudangInfo').classList.add('hidden');
+      try {
+        const res = await callGAS({ action: 'getStokGudang', barcode });
+        if (!res.success) throw new Error(res.message || 'Gagal mencari barang');
+        dataStokGudangAktif = res.data || [];
+        if (!dataStokGudangAktif.length) {
+          pesan.textContent = 'Barcode belum terdaftar di sheet Stok Update Gudang. Masukkan stok awal, nama barang, dan lokasi pada sheet terlebih dahulu.';
+          return;
+        }
+        const first = dataStokGudangAktif[0];
+        document.getElementById('gudangNamaBarang').textContent = first.namaBarang || '-';
+        document.getElementById('gudangBarcodeLabel').textContent = 'Barcode: ' + first.barcode;
+        const select = document.getElementById('gudangLokasi');
+        select.innerHTML = '';
+        dataStokGudangAktif.forEach((item, index) => {
+          const option = document.createElement('option');
+          option.value = String(index);
+          option.textContent = `${item.lokasi || '(Lokasi belum diisi)'} — Stok: ${item.qtyFisikGudang}`;
+          select.appendChild(option);
+        });
+        document.getElementById('gudangInfo').classList.remove('hidden');
+        pesan.textContent = dataStokGudangAktif.length > 1
+          ? `Ditemukan ${dataStokGudangAktif.length} lokasi untuk barcode ini. Pilih lokasi pengambilan yang benar.`
+          : 'Barang ditemukan. Periksa lokasi dan stok sebelum menyimpan pengeluaran.';
+        pilihLokasiGudang();
+      } catch (err) { pesan.textContent = err.message; }
+    }
+
+    function pilihLokasiGudang() {
+      const item = dataStokGudangAktif[Number(document.getElementById('gudangLokasi').value)];
+      if (!item) return;
+      document.getElementById('gudangQtyTersedia').value = item.qtyFisikGudang;
+      document.getElementById('gudangQtyKeluar').value = '';
+      document.getElementById('gudangQtyKeluar').max = item.qtyFisikGudang;
+    }
+
+    async function prosesKeluarGudang() {
+      const item = dataStokGudangAktif[Number(document.getElementById('gudangLokasi').value)];
+      const qty = Number(document.getElementById('gudangQtyKeluar').value);
+      if (!item) return alert('Pilih lokasi barang.');
+      if (!Number.isFinite(qty) || qty <= 0) return alert('Qty keluar harus lebih besar dari 0.');
+      if (qty > Number(item.qtyFisikGudang)) return alert('Qty keluar melebihi stok yang tersedia di lokasi tersebut.');
+      if (!confirm(`Kurangi stok ${item.namaBarang} di lokasi ${item.lokasi} sebanyak ${qty}?`)) return;
+      const btn = document.getElementById('btnKeluarGudang');
+      btn.disabled = true; btn.textContent = 'Menyimpan...';
+      try {
+        const res = await callGAS({ action: 'keluarGudang', barcode: item.barcode, lokasi: item.lokasi, qtyKeluar: qty });
+        if (!res.success) throw new Error(res.message || 'Gagal mengurangi stok');
+        alert(res.data.message);
+        document.getElementById('gudangQtyKeluar').value = '';
+        await cariStokGudang();
+        await loadStokGudang();
+      } catch (err) { alert(err.message); }
+      finally { btn.disabled = false; btn.textContent = '📦 Simpan Pengeluaran Barang'; }
+    }
+
+    async function editQtyGudang(barcode, lokasi, qtyLama) {
+      const jawaban = prompt(`Ubah Qty Fisik Gudang untuk ${barcode} di lokasi ${lokasi}:`, qtyLama);
+      if (jawaban === null || jawaban.trim() === '') return;
+      const qtyBaru = Number(jawaban);
+      if (!Number.isFinite(qtyBaru) || qtyBaru < 0) return alert('Qty harus berupa angka 0 atau lebih.');
+      try {
+        const res = await callGAS({ action: 'updateStokGudang', barcode, lokasi, qtyBaru });
+        if (!res.success) throw new Error(res.message || 'Gagal memperbarui stok');
+        alert(res.data.message);
+        await loadStokGudang();
+        if (document.getElementById('gudangBarcode').value.trim() === barcode) await cariStokGudang();
+      } catch (err) { alert(err.message); }
+    }
+
+    function renderTabelStokGudang(rows) {
+      const tbody = document.getElementById('tabelStokGudang');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-gray-500">Belum ada data stok gudang.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(item => `
+        <tr>
+          <td class="p-2 border-b font-semibold">${escapeHtml(item.barcode)}</td>
+          <td class="p-2 border-b">${escapeHtml(item.namaBarang)}</td>
+          <td class="p-2 border-b text-right font-bold">${Number(item.qtyFisikGudang)}</td>
+          <td class="p-2 border-b">${escapeHtml(item.lokasi || '-')}</td>
+          <td class="p-2 border-b text-center"><button onclick="editQtyGudang(${JSON.stringify(item.barcode)}, ${JSON.stringify(item.lokasi)}, ${Number(item.qtyFisikGudang)})" class="bg-blue-100 text-blue-700 px-2 py-1 rounded font-bold">Edit</button></td>
+        </tr>`).join('');
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
     }
   </script>
 </body>

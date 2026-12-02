@@ -223,7 +223,19 @@
     let cameraStarting = false;
     let cameraTarget = 'so';
     let cameraStopPromise = null;
-    let dataSementara = JSON.parse(localStorage.getItem('so_data_hp')) || [];
+    let dataSementara = (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem('so_data_hp') || '[]');
+        return Array.isArray(saved) ? saved.map(item => {
+          if (!item || typeof item !== 'object') return item;
+          const rawStore = item.toko;
+          const store = typeof rawStore === 'string' && rawStore.trim() && rawStore.trim() !== '[object Object]'
+            ? rawStore.trim()
+            : (rawStore && typeof rawStore === 'object' ? String(rawStore.value || rawStore.label || rawStore.name || '').trim() : '');
+          return { ...item, toko: store };
+        }) : [];
+      } catch (e) { return []; }
+    })();
     let isModeBarangBaru = false;
     let selectedTokoSO = '';
 
@@ -387,29 +399,30 @@
       finally { cameraStopPromise = null; }
     }
 
-        function scanBarcode() {
+    async function scanBarcode() {
       if(isModeBarangBaru) return alert("Sedang dalam mode Barang Baru. Isi form manual, atau klik Batal.");
       const inputVal = document.getElementById('barcode').value.trim();
       if (!inputVal) return;
       document.getElementById('searchResults').classList.add('hidden');
-      
-      callGAS({ action: 'getData', input: inputVal, mode: 'search', toko: pastikanTokoSO() })
-        .then(res => {
+      try {
+        const toko = await pastikanTokoSO();
+        const res = await callGAS({ action: 'getData', input: inputVal, mode: 'search', toko });
           if (res.success && res.data.isSearch) {
             if (res.data.data.length > 0) showSearchResults(res.data.data);
             else fetchExactBarcode(inputVal);
           }
-        });
+      } catch (err) { alert(err.message || 'Gagal mencari barang.'); }
     }
 
-    function fetchExactBarcode(barcode) {
-      callGAS({ action: 'getData', input: barcode, mode: 'barcode', toko: pastikanTokoSO() })
-        .then(res => {
-          if (res.success) {
-            if (res.data.namaBarang === '-') alert('Barang tidak ditemukan!');
-            else fillForm(res.data);
-          }
-        });
+    async function fetchExactBarcode(barcode) {
+      try {
+        const toko = await pastikanTokoSO();
+        const res = await callGAS({ action: 'getData', input: barcode, mode: 'barcode', toko });
+        if (res.success) {
+          if (res.data.namaBarang === '-') alert('Barang tidak ditemukan!');
+          else fillForm(res.data);
+        } else alert(res.message || 'Gagal mencari barcode.');
+      } catch (err) { alert(err.message || 'Gagal mencari barcode.'); }
     }
 
     function showSearchResults(results) {
@@ -441,7 +454,7 @@
       window.currentToko = data.toko || selectedTokoSO;
     }
 
-    function simpanSementara() {
+    async function simpanSementara() {
       let barcode = document.getElementById('barcode').value;
       let namaBarang = document.getElementById('namaBarang').value;
       let qtyIseller = document.getElementById('qtySystem').value;
@@ -464,7 +477,11 @@
       if (!barcode || !qtyFisik || namaBarang === '-') return alert('Data belum lengkap!');
 
       const selisih = Number(qtyFisik) - Number(qtyIseller);
-      const newData = { barcode, namaBarang, qtyIseller, qtyFisik, selisih, harga: harga, toko: (isModeBarangBaru ? pastikanTokoSO() : (window.currentToko || pastikanTokoSO())), id: Date.now(), isBarangBaru: isModeBarangBaru };
+      let tokoItem = String(window.currentToko || '').trim();
+      try {
+        if (!tokoItem || isModeBarangBaru) tokoItem = await pastikanTokoSO();
+      } catch (err) { return alert(err.message || 'Pilih toko terlebih dahulu.'); }
+      const newData = { barcode, namaBarang, qtyIseller, qtyFisik, selisih, harga: harga, toko: tokoItem, id: Date.now(), isBarangBaru: isModeBarangBaru };
 
       dataSementara.push(newData);
       localStorage.setItem('so_data_hp', JSON.stringify(dataSementara));
@@ -538,15 +555,30 @@
       let toko;
       try { toko = await pastikanTokoSO(); }
       catch (err) { return alert(err.message); }
-      const bedaToko = dataSementara.find(item => item.toko && String(item.toko).toUpperCase() !== String(toko).toUpperCase());
-      if (bedaToko) return alert(`Antrean HP berisi barang dari toko ${bedaToko.toko}, sedangkan toko yang dipilih ${toko}. Pilih toko yang sesuai sebelum upload agar data tidak tertukar.`);
+      const tokoAntrean = item => {
+        const v = item && item.toko;
+        if (typeof v === 'string') {
+          const value = v.trim();
+          return value && value !== '[object Object]' ? value : '';
+        }
+        if (v && typeof v === 'object') return String(v.value || v.label || v.name || '').trim();
+        return '';
+      };
+      const bedaToko = dataSementara.find(item => {
+        const storeItem = tokoAntrean(item);
+        return storeItem && storeItem.toUpperCase() !== String(toko).toUpperCase();
+      });
+      if (bedaToko) return alert(`Antrean HP berisi barang dari toko ${tokoAntrean(bedaToko)}, sedangkan toko yang dipilih ${toko}. Pilih toko yang sesuai sebelum upload agar data tidak tertukar.`);
+      const antreanSiapUpload = dataSementara.map(item => ({ ...item, toko: tokoAntrean(item) || toko }));
+      const adaTokoLamaKosong = dataSementara.some(item => !tokoAntrean(item));
+      if (adaTokoLamaKosong && !confirm(`Sebagian antrean lama tidak menyimpan nama toko dengan benar. Barang tersebut akan diunggah ke toko yang sedang dipilih: ${toko}. Lanjutkan?`)) return;
       if (!confirm(`Upload SEMUA barang pada Prepare Barang SO untuk toko ${toko} ke Laporan SO? Barang yang tidak di-scan akan dicatat dengan Qty Fisik 0. Data Barang Temuan di HP juga akan disertakan.`)) return;
       btn.innerHTML = 'Mengirim seluruh data...';
       btn.disabled = true;
       try {
         const tokoFinal = String(toko || selectedTokoSO || localStorage.getItem('so_selected_store') || '').trim();
         if (!tokoFinal) throw new Error('Pilihan toko belum terbaca. Pilih toko lalu coba upload kembali.');
-        const res = await callGAS({ action: 'saveBulk', data: dataSementara, toko: tokoFinal });
+        const res = await callGAS({ action: 'saveBulk', data: antreanSiapUpload, toko: tokoFinal });
         if (!res.success) throw new Error(res.message || 'Gagal upload data.');
         alert(res.data.message);
         dataSementara = [];
@@ -701,32 +733,19 @@
         if (requestId !== nomorPermintaanNamaGudang || modeCariGudang !== 'nama' || document.getElementById('gudangBarcode').value.trim() !== kata) return;
         if (!res.success) throw new Error(res.message || 'Gagal mencari nama barang');
         const rows = Array.isArray(res.data) ? res.data : [];
-        // Filter ulang di browser sebagai pengaman jika Apps Script yang sedang
-        // ter-deploy masih mengembalikan seluruh data. Hasil hanya boleh berisi
-        // nama yang cocok dengan kata yang sedang diketik.
-        const normalisasi = value => String(value || '')
-          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-          .toLocaleLowerCase('id-ID').replace(/[^a-z0-9]+/g, ' ').trim();
-        const tokenCari = normalisasi(kata).split(/\s+/).filter(Boolean);
-        const rowsCocok = rows.filter(row => {
-          const namaNorm = normalisasi(row.namaBarang);
-          return namaNorm && tokenCari.length > 0 && tokenCari.every(token => namaNorm.includes(token));
-        });
         const groupsByName = new Map();
-        rowsCocok.forEach(row => {
+        rows.forEach(row => {
           const nama = String(row.namaBarang || '').trim();
           if (!nama) return;
-          const key = normalisasi(nama);
+          const key = nama.toLocaleLowerCase('id-ID');
           if (!groupsByName.has(key)) groupsByName.set(key, { namaBarang: nama, rows: [] });
           groupsByName.get(key).rows.push(row);
         });
         const groups = Array.from(groupsByName.values()).sort((a, b) => {
-          const aa = normalisasi(a.namaBarang);
-          const bb = normalisasi(b.namaBarang);
-          const q = normalisasi(kata);
-          const aStarts = aa.startsWith(q);
-          const bStarts = bb.startsWith(q);
-          return aStarts === bStarts ? aa.localeCompare(bb, 'id') : (aStarts ? -1 : 1);
+          const aa = a.namaBarang.toLocaleLowerCase('id-ID');
+          const bb = b.namaBarang.toLocaleLowerCase('id-ID');
+          const q = kata.toLocaleLowerCase('id-ID');
+          return (aa.startsWith(q) === bb.startsWith(q)) ? aa.localeCompare(bb, 'id') : (aa.startsWith(q) ? -1 : 1);
         });
         window.saranNamaGudang = groups;
         saran.innerHTML = '';
@@ -744,7 +763,7 @@
           saran.appendChild(button);
         });
         saran.classList.remove('hidden');
-        pesan.textContent = `Pilih nama barang yang cocok (${groups.length} hasil).`;
+        pesan.textContent = `Pilih nama barang yang dicari (${groups.length} hasil).`;
       } catch (err) {
         if (requestId === nomorPermintaanNamaGudang) pesan.textContent = err.message;
       }

@@ -54,6 +54,7 @@
           <button onclick="startCamera()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-md">📷</button>
         </div>
         <div id="searchResults" class="hidden absolute z-10 w-full bg-white border border-gray-300 mt-1 rounded-md shadow-lg max-h-48 overflow-y-auto"></div>
+        <div id="searchStatus" class="hidden mt-2 rounded-md px-3 py-2 text-xs font-semibold" role="status" aria-live="polite"></div>
       </div>
 
       <div class="mb-4">
@@ -338,7 +339,31 @@
       resetForm();
     }
 
-    function handleEnter(e) { if (e.key === 'Enter') scanBarcode(); }
+    function handleEnter(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        scanBarcode();
+      }
+    }
+
+    function setSearchStatus(message, type = 'loading') {
+      const el = document.getElementById('searchStatus');
+      if (!el) return;
+      el.textContent = message;
+      el.classList.remove('hidden', 'bg-blue-50', 'text-blue-700', 'bg-emerald-50', 'text-emerald-700', 'bg-red-50', 'text-red-700', 'bg-gray-100', 'text-gray-700');
+      const styles = {
+        loading: ['bg-blue-50', 'text-blue-700'],
+        success: ['bg-emerald-50', 'text-emerald-700'],
+        error: ['bg-red-50', 'text-red-700'],
+        info: ['bg-gray-100', 'text-gray-700']
+      };
+      el.classList.add(...(styles[type] || styles.info));
+    }
+
+    function hideSearchStatus() {
+      const el = document.getElementById('searchStatus');
+      if (el) el.classList.add('hidden');
+    }
 
     async function startCamera(target = 'so') {
       if (cameraStarting) return;
@@ -364,6 +389,8 @@
               document.getElementById('manualBarcode').value = decodedText;
             } else {
               document.getElementById('barcode').value = decodedText;
+              document.getElementById('searchResults').classList.add('hidden');
+              setSearchStatus('Barcode terbaca. Sedang mencari barang...', 'loading');
               fetchExactBarcode(decodedText);
             }
           },
@@ -404,25 +431,48 @@
       const inputVal = document.getElementById('barcode').value.trim();
       if (!inputVal) return;
       document.getElementById('searchResults').classList.add('hidden');
+      setSearchStatus('Sedang mencari barang...', 'loading');
       try {
         const toko = await pastikanTokoSO();
         const res = await callGAS({ action: 'getData', input: inputVal, mode: 'search', toko });
-          if (res.success && res.data.isSearch) {
-            if (res.data.data.length > 0) showSearchResults(res.data.data);
-            else fetchExactBarcode(inputVal);
+        if (res.success && res.data && res.data.isSearch) {
+          if (Array.isArray(res.data.data) && res.data.data.length > 0) {
+            setSearchStatus(`Ditemukan ${res.data.data.length} barang yang cocok. Pilih barang yang dimaksud.`, 'success');
+            showSearchResults(res.data.data);
+          } else {
+            await fetchExactBarcode(inputVal);
           }
-      } catch (err) { alert(err.message || 'Gagal mencari barang.'); }
+        } else if (res.success) {
+          await fetchExactBarcode(inputVal);
+        } else {
+          throw new Error(res.message || 'Pencarian barang gagal.');
+        }
+      } catch (err) {
+        setSearchStatus(err.message || 'Gagal mencari barang.', 'error');
+        alert(err.message || 'Gagal mencari barang.');
+      }
     }
 
     async function fetchExactBarcode(barcode) {
+      const code = String(barcode || '').trim();
+      if (!code) return;
+      setSearchStatus('Barcode terbaca. Sedang mencari barang...', 'loading');
       try {
         const toko = await pastikanTokoSO();
-        const res = await callGAS({ action: 'getData', input: barcode, mode: 'barcode', toko });
-        if (res.success) {
-          if (res.data.namaBarang === '-') alert('Barang tidak ditemukan!');
-          else fillForm(res.data);
-        } else alert(res.message || 'Gagal mencari barcode.');
-      } catch (err) { alert(err.message || 'Gagal mencari barcode.'); }
+        const res = await callGAS({ action: 'getData', input: code, mode: 'barcode', toko });
+        if (res.success && res.data && res.data.namaBarang && res.data.namaBarang !== '-') {
+          fillForm(res.data);
+          setSearchStatus(`Barang ditemukan: ${res.data.namaBarang}`, 'success');
+        } else if (res.success) {
+          setSearchStatus('Barang tidak ditemukan. Periksa barcode atau pilih Barang Temuan.', 'error');
+          alert('Barang tidak ditemukan!');
+        } else {
+          throw new Error(res.message || 'Gagal mencari barcode.');
+        }
+      } catch (err) {
+        setSearchStatus(err.message || 'Gagal mencari barcode.', 'error');
+        alert(err.message || 'Gagal mencari barcode.');
+      }
     }
 
     function showSearchResults(results) {
@@ -493,7 +543,9 @@
 
     function updateTabelSementara() {
       const tbody = document.getElementById('tabelSementara');
-      document.getElementById('queueCount').innerText = dataSementara.length;
+      const queueCountEl = document.getElementById('queueCount');
+      if (queueCountEl) queueCountEl.textContent = dataSementara.length;
+      if (!tbody) { console.warn('Elemen tabelSementara tidak ditemukan; antrean tetap tersimpan di HP.'); return; }
       tbody.innerHTML = '';
       dataSementara.forEach((item) => {
         tbody.innerHTML += `
@@ -535,6 +587,7 @@
     }
 
     function resetForm() {
+      hideSearchStatus();
       document.getElementById('barcode').value = '';
       document.getElementById('namaBarang').value = '-';
       document.getElementById('qtySystem').value = '';
@@ -580,16 +633,15 @@
         if (!tokoFinal) throw new Error('Pilihan toko belum terbaca. Pilih toko lalu coba upload kembali.');
         const res = await callGAS({ action: 'saveBulk', data: antreanSiapUpload, toko: tokoFinal });
         if (!res.success) throw new Error(res.message || 'Gagal upload data.');
-        // Server telah mengonfirmasi simpan. Bersihkan antrean hanya setelah konfirmasi ini.
+        // Server sudah mengonfirmasi penyimpanan. Setelah titik ini, error UI tidak boleh
+        // dilaporkan sebagai upload gagal karena data mungkin sudah masuk ke Spreadsheet.
         dataSementara = [];
         localStorage.removeItem('so_data_hp');
-        updateTabelSementara();
-        alert(res.data.message || 'Upload berhasil disimpan ke Spreadsheet.');
-        // Refresh laporan hanya memperbarui tampilan, bukan bagian dari transaksi upload.
-        try { loadLaporan(); }
-        catch (refreshError) { console.warn('Upload berhasil, tetapi refresh laporan gagal:', refreshError); }
+        try { updateTabelSementara(); } catch (uiErr) { console.warn('Refresh antrean UI:', uiErr); }
+        try { loadLaporan(); } catch (uiErr) { console.warn('Refresh laporan UI:', uiErr); }
+        alert((res.data && res.data.message) ? res.data.message : 'Upload berhasil disimpan ke Spreadsheet.');
       } catch (err) {
-        alert('Upload gagal: ' + err.message);
+        alert('Upload gagal: ' + err.message + '\nData antrean HP tetap dipertahankan.');
       } finally {
         btn.innerHTML = originalText;
         btn.disabled = false;
@@ -661,16 +713,20 @@
     // --- FUNGSI TAB 3: POSTING (TOTAL) ---
     function loadTotalPosting() {
       document.getElementById('loadingPosting').classList.remove('hidden');
-      document.getElementById('totalAmountText').innerText = 'Rp 0';
-      document.getElementById('totalItemText').innerText = 'Memuat...';
+      const totalAmountEl = document.getElementById('totalAmountText');
+      const totalItemEl = document.getElementById('totalItemText');
+      if (totalAmountEl) totalAmountEl.textContent = 'Rp 0';
+      if (totalItemEl) totalItemEl.textContent = 'Memuat...';
       
       callGAS({ action: 'getTotalAmount' })
         .then(res => {
           document.getElementById('loadingPosting').classList.add('hidden');
           if (res.success) {
             const formatRp = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR' }).format(res.data.total);
-            document.getElementById('totalAmountText').innerText = formatRp;
-            document.getElementById('totalItemText').innerText = 'Dari total ' + res.data.count + ' baris data';
+            const amountEl = document.getElementById('totalAmountText');
+            const itemEl = document.getElementById('totalItemText');
+            if (amountEl) amountEl.textContent = formatRp;
+            if (itemEl) itemEl.textContent = 'Dari total ' + res.data.count + ' baris data';
           }
         });
     }

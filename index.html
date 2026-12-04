@@ -580,11 +580,14 @@
         if (!tokoFinal) throw new Error('Pilihan toko belum terbaca. Pilih toko lalu coba upload kembali.');
         const res = await callGAS({ action: 'saveBulk', data: antreanSiapUpload, toko: tokoFinal });
         if (!res.success) throw new Error(res.message || 'Gagal upload data.');
-        alert(res.data.message);
+        // Server telah mengonfirmasi simpan. Bersihkan antrean hanya setelah konfirmasi ini.
         dataSementara = [];
         localStorage.removeItem('so_data_hp');
         updateTabelSementara();
-        loadLaporan();
+        alert(res.data.message || 'Upload berhasil disimpan ke Spreadsheet.');
+        // Refresh laporan hanya memperbarui tampilan, bukan bagian dari transaksi upload.
+        try { loadLaporan(); }
+        catch (refreshError) { console.warn('Upload berhasil, tetapi refresh laporan gagal:', refreshError); }
       } catch (err) {
         alert('Upload gagal: ' + err.message);
       } finally {
